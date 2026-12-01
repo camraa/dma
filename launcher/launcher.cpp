@@ -60,7 +60,7 @@ static void Update() {
     if (AppRunning() && have) { g_result = "application deja ouverte"; return; }
     std::string body, ver, url, sha, lver, lurl, lsha, cur;
     bool got = g_api.empty() ? FetchRelease(body) : HttpGet(g_api, body, 1 << 20, nullptr);
-    if (!got || !ParseRelease(body, ver, url, sha)) { g_result = "GitHub injoignable"; return; }
+    if (!got || !ParseRelease(body, ver, url, sha)) { g_result = ReleaseUnsigned() ? "version publiee non signee : ignoree" : "GitHub injoignable"; return; }
     if (url.empty() || sha.empty()) { g_result = "version publiee sans exe verifiable"; return; }
     sha = Lower(sha);
     bool appOk = have && ReadFileAll(exe, cur) && Sha256(cur) == sha;

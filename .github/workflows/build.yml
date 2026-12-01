@@ -20,6 +20,10 @@ jobs:
         shell: pwsh
         run: |
           $d = "$env:RUNNER_TEMP\ct"
+          # Signature des mises a jour : vecteur produit par tools\signature.ps1 (Windows PowerShell), verifie par l'exe
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\signature.ps1 -VecteurTest "$env:RUNNER_TEMP\sigvec.txt"
+          if ($LASTEXITCODE -ne 0) { throw "signature.ps1 a echoue" }
+          $env:CAMRAS_SIG_VEC = "$env:RUNNER_TEMP\sigvec.txt"
           $p = Start-Process "out\Camra's Tool.exe" -ArgumentList "--test", "--data=$d" -PassThru
           if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "tests bloques" }
           Get-Content "$d\tests.txt"
