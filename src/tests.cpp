@@ -80,6 +80,36 @@ int RunTests() {
     DeleteFileW(sx.c_str());
     CHECK(Sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
+    // Signature des mises à jour (ECDSA P-256) : vecteur produit par une autre bibliothèque (Python cryptography)
+    {
+        const std::string pub = "1086a130fd39307130b28821af264811d477514fb52e3cd7efc0295dd45e2f02efee4bd005a9745fa8055dfa5625eb44125128fe0cb4fa0509c988c46af0f5b5";
+        const std::string sig = "6c4cca33050e7a8d09a6090cc8454beb80f07da13155e1af1fbad1c27a4081c43449f9dbf15e8eecdbd651f566104cc3b99a504b78985616a66562e7f531db09";
+        std::string msg = "{\"tag_name\": \"v9.9.9\",\n \"assets\": [{\"name\": \"Camras-Tool.exe\", \"digest\": \"sha256:" + std::string(64, 'a') + "\"}]}\n";
+        CHECK(VerifySignature(msg, sig, pub));
+        CHECK(VerifySignature(msg, sig + "\r\n", pub));                  // fichier .sig avec fin de ligne
+        std::string evil = msg; evil[evil.find("aaaa")] = 'b';
+        CHECK(!VerifySignature(evil, sig, pub));                          // version.json modifié
+        std::string bad = sig; bad[10] = bad[10] == '0' ? '1' : '0';
+        CHECK(!VerifySignature(msg, bad, pub));                           // signature modifiée
+        CHECK(!VerifySignature(msg, "", pub));                            // pas de signature
+        CHECK(!VerifySignature(msg, sig, std::string(128, '0')));         // autre clé
+        CHECK(!VerifySignature(msg, "zz", pub));
+        // Vecteur produit sur ce PC par tools\signature.ps1 (CI) : la signature PowerShell est bien lue ici
+        wchar_t vf[MAX_PATH];
+        if (GetEnvironmentVariableW(L"CAMRAS_SIG_VEC", vf, MAX_PATH)) {
+            std::string all;
+            CHECK(ReadFileAll(vf, all));
+            size_t a = all.find('\n'), b = all.find('\n', a + 1);
+            CHECK(a != std::string::npos && b != std::string::npos);
+            if (a != std::string::npos && b != std::string::npos) {
+                std::string p = all.substr(0, a), s = all.substr(a + 1, b - a - 1), m = all.substr(b + 1);
+                if (!p.empty() && p.back() == '\r') p.pop_back();
+                CHECK(VerifySignature(m, s, p));
+                CHECK(!VerifySignature(m + " ", s, p));
+            }
+        }
+    }
+
     // Signalement : anonymisation, vidages retirés, zip
     CHECK(Anon("C:\\Users\\jean\\x.dll").find("jean") == std::string::npos);
     CHECK(IsDumpLine("[LeechCore] 0010    97 cf ad 50 3e"));

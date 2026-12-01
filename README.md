@@ -13,12 +13,23 @@ Visual Studio avec le développement C++ (MSVC x64 et SDK Windows), puis :
 ## Lanceur
 `Camras-Tool-Lanceur.exe` lance Camra's Tool ; si une version plus récente est publiée, il affiche « Mise à jour disponible » et propose de la télécharger (empreinte SHA-256 vérifiée, jamais de retour à une version plus ancienne). Il se met à jour lui-même et crée les raccourcis au premier lancement. `version.json`, joint à chaque version par `tools/version.ps1`, contient la version, les empreintes et les nouveautés lues dans `NOTES.md`. L'application, les réglages et l'historique sont dans `%LOCALAPPDATA%\CamrasTool\app`.
 
+## Mises à jour signées
+Sans signature, un compte GitHub piraté suffirait à publier un exe et son empreinte : le lanceur l'installerait.
+Avec la signature, `version.json` (qui contient les empreintes) doit être signé par la clé privée de l'éditeur,
+qui reste sur son PC (ECDSA P-256, vérifiée par Windows). Tant que `src/update_key.h` est vide, rien ne change.
+1. Une seule fois : `tools\signature.ps1 -NouvelleCle` (clé privée dans `%APPDATA%\CamrasTool-publication` :
+   **en garder une copie de secours**), puis commit de `src\update_key.h`.
+2. Publier la version comme d'habitude (tag `vX.Y.Z`) ; les versions installées avant n'exigent pas encore de signature.
+3. Après la publication : `tools\signature.ps1 -Ver X.Y.Z` ajoute `version.json.sig` à la Release.
+   Sans ce fichier, la nouvelle version est ignorée par les applications et lanceurs qui ont la clé.
+
 ## Organisation
 - `src/` : application (Dear ImGui + DirectX 11)
   - `leech.cpp` LeechCore et simulation · `bench.cpp` mesures, stabilité, historique · `diag.cpp` diagnostic
   - `sysinfo.cpp` USB et pilotes · `firmware.cpp` OpenOCD/CH347 · `pages.cpp` onglets · `ui.h` thème
 - `resources/` : DLL et kit intégrés à l'exe (OpenOCD, bitstreams, pilotes), à ne pas modifier
 - `tools/pack.cpp` : compression du kit
+- `tools/signature.ps1` : clé et signature des mises à jour (voir plus haut)
 - `tools/sauvegarde.ps1 -Dest DOSSIER` : copie du code sur un autre disque
 - `docs/` : page de téléchargement (GitHub Pages)
 - `dist_files/` : textes livrés aux clients

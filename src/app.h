@@ -140,6 +140,9 @@ bool FetchRelease(std::string& body);
 std::string JsonText(const std::string& b, const char* key);
 int SwapExe(const std::wstring& path, const std::string& data);   // 0 ok, 1 écriture impossible, 2 remplacement impossible
 std::string Sha256(const std::string& d);
+bool VerifySignature(const std::string& data, std::string sigHex, const std::string& pubHex);   // ECDSA P-256
+bool SignedUpdates();                         // clé publique présente dans update_key.h
+bool ReleaseUnsigned();                       // dernière vérification : version.json pas signé par l'éditeur
 
 // Support : plantage, signalement, tests
 std::wstring ReportDir();

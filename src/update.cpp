@@ -1,6 +1,9 @@
 // update.cpp - cherche une nouvelle version sur GitHub et l'installe si l'utilisateur le demande.
 // Rien n'est envoyé. Le fichier vient de GitHub en HTTPS et son SHA-256 est comparé à celui publié.
+// Avec une clé publique dans update_key.h, version.json (qui contient ces SHA-256) doit en plus être signé
+// par la clé privée de l'éditeur : un compte GitHub piraté ne suffit plus à pousser un exe chez les clients.
 #include "app.h"
+#include "update_key.h"
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <shellapi.h>
@@ -12,6 +15,10 @@
 static const char* VERSION_URL = "https://github.com/camraa/dma/releases/latest/download/version.json";
 static const char* API_URL = "https://api.github.com/repos/camraa/dma/releases/latest";
 static const char* DL_PREFIX = "https://github.com/camraa/dma/releases/download/";
+static const char* SIG_URL = "https://github.com/camraa/dma/releases/latest/download/version.json.sig";
+static std::atomic<bool> g_unsigned{ false };
+bool ReleaseUnsigned() { return g_unsigned; }
+bool SignedUpdates() { return UPDATE_PUBKEY[0] != 0; }
 
 static std::mutex g_uMx;
 static std::string g_new, g_url, g_sha, g_notesFr, g_notesEn;
@@ -72,6 +79,42 @@ std::string Sha256(const std::string& d) {
     return s;
 }
 
+static bool FromHex(const std::string& h, std::vector<unsigned char>& out) {
+    out.clear();
+    if (h.size() % 2) return false;
+    auto val = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    for (size_t i = 0; i < h.size(); i += 2) {
+        int a = val(h[i]), b = val(h[i + 1]);
+        if (a < 0 || b < 0) return false;
+        out.push_back((unsigned char)(a * 16 + b));
+    }
+    return true;
+}
+
+// Signature ECDSA P-256 / SHA-256 de data : sigHex = r puis s (128 caractères), pubHex = X puis Y (128 caractères).
+// Même format que ECDsaCng.SignData (tools\signature.ps1). Vérifiée par Windows (BCrypt).
+bool VerifySignature(const std::string& data, std::string sigHex, const std::string& pubHex) {
+    while (!sigHex.empty() && strchr(" \t\r\n", sigHex.back())) sigHex.pop_back();
+    while (!sigHex.empty() && strchr(" \t\r\n\xEF\xBB\xBF", sigHex.front())) sigHex.erase(0, 1);
+    std::vector<unsigned char> pub, sig;
+    if (!FromHex(pubHex, pub) || pub.size() != 64 || !FromHex(sigHex, sig) || sig.size() != 64) return false;
+    unsigned char hash[32];
+    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, (PUCHAR)data.data(), (ULONG)data.size(), hash, 32) != 0) return false;
+    std::vector<unsigned char> blob(sizeof(BCRYPT_ECCKEY_BLOB) + 64);
+    auto* hdr = (BCRYPT_ECCKEY_BLOB*)blob.data();
+    hdr->dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+    hdr->cbKey = 32;
+    memcpy(blob.data() + sizeof(BCRYPT_ECCKEY_BLOB), pub.data(), 64);
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) != 0) return false;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    bool ok = BCryptImportKeyPair(alg, nullptr, BCRYPT_ECCPUBLIC_BLOB, &key, blob.data(), (ULONG)blob.size(), 0) == 0 &&
+              BCryptVerifySignature(key, nullptr, hash, 32, sig.data(), 64, 0) == 0;
+    if (key) BCryptDestroyKey(key);
+    BCryptCloseAlgorithmProvider(alg, 0);
+    return ok;
+}
+
 static std::string JsonStr(const std::string& b, const char* key, size_t from, size_t to) {
     size_t k = b.find(std::string("\"") + key + "\"", from);
     if (k == std::string::npos || k > to) return "";
@@ -97,9 +140,31 @@ std::string JsonText(const std::string& b, const char* key) {
     return s.substr(0, 2000);
 }
 
-// Dernière version publiée : version.json, sinon l'API (versions publiées avant la 1.4.2)
+// Dernière version publiée : version.json, sinon l'API (versions publiées avant la 1.4.2).
+// Mises à jour signées : version.json + version.json.sig obligatoires (l'API, non signée, n'est plus utilisée).
 bool FetchRelease(std::string& body) {
     body.clear();
+    g_unsigned = false;
+    if (SignedUpdates()) {
+        std::string sig;
+        bool got;
+#ifdef CAMRAS_TEST_FEED                       // essais : faux version.json local (+ .sig à côté)
+        wchar_t f[MAX_PATH];
+        if (GetEnvironmentVariableW(L"CAMRAS_FEED", f, MAX_PATH)) { got = ReadFileAll(f, body); ReadFileAll(std::wstring(f) + L".sig", sig); }
+        else
+#endif
+        {
+            got = HttpGet(VERSION_URL, body, 1 << 20) && body.find("\"tag_name\"") != std::string::npos;
+            if (got) HttpGet(SIG_URL, sig, 4096);
+        }
+        if (!got) { body.clear(); return false; }
+        if (!VerifySignature(body, sig, UPDATE_PUBKEY)) {
+            g_unsigned = true;               // publiée mais pas (encore) signée, ou modifiée : ignorée
+            body.clear();
+            return false;
+        }
+        return true;
+    }
 #ifdef CAMRAS_TEST_FEED                       // essais : faux version.json local
     wchar_t f[MAX_PATH];
     if (GetEnvironmentVariableW(L"CAMRAS_FEED", f, MAX_PATH)) return ReadFileAll(f, body);
@@ -159,7 +224,8 @@ void UpdateCheckNow() {
     std::thread([] {
         int r = CheckOnce();
         if (r == 0) Toast(Fmt(T("Vous avez la dernière version (%s).", "You have the latest version (%s)."), APP_VERSION));
-        if (r < 0) Toast(T("GitHub est injoignable : vérifiez la connexion Internet.", "GitHub cannot be reached: check the Internet connection."), true);
+        if (r < 0 && ReleaseUnsigned()) Toast(T("Une version a été publiée mais n'est pas signée par l'éditeur : elle est ignorée.", "A version was published but is not signed by the publisher: it is ignored."), true);
+        else if (r < 0) Toast(T("GitHub est injoignable : vérifiez la connexion Internet.", "GitHub cannot be reached: check the Internet connection."), true);
         if (r > 0) Toast(T("Mise à jour disponible : voir le bandeau en haut.", "Update available: see the banner at the top."));
     }).detach();
 }
