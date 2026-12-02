@@ -2,6 +2,8 @@
 
 Speedtest, diagnostic et flash de cartes DMA (FT601 / LeechCore) pour Windows 10/11 64 bits. Interface FR/EN.
 
+**Télécharger** : **[Camras-Tool-Lanceur.exe](https://github.com/camraa/dma/releases/latest/download/Camras-Tool-Lanceur.exe)** (conseillé : garde l'outil à jour tout seul) · [Camras-Tool.exe](https://github.com/camraa/dma/releases/latest/download/Camras-Tool.exe) (l'outil seul). Toutes les apps : https://camraa.github.io
+
 ## Compiler
 Visual Studio avec le développement C++ (MSVC x64 et SDK Windows), puis :
 - `build.bat` : `out\Camra's Tool.exe`
